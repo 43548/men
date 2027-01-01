@@ -1,63 +1,17 @@
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"))()
 
 local Players           = game:GetService("Players")
 local Workspace         = game:GetService("Workspace")
 local Lighting          = game:GetService("Lighting")
 local RunService        = game:GetService("RunService")
-local TeleportService   = game:GetService("TeleportService")
-local HttpService       = game:GetService("HttpService")
 local UserInputService  = game:GetService("UserInputService")
-local StarterGui        = game:GetService("StarterGui")
-local SoundService      = game:GetService("SoundService")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
-local Window
-
 _G.__DoorsESP_Gen = (_G.__DoorsESP_Gen or 0) + 1
 local GEN = _G.__DoorsESP_Gen
 
--- ===== WindUI 加载 =====
-local UI_Library_URL = "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"
-local Library
-do
-    local ok, src = pcall(function() return game:HttpGet(UI_Library_URL) end)
-    if not ok or type(src) ~= "string" or src == "" then
-        warn("[Doors] WindUI 下载失败")
-        return
-    end
-    local ok2, res = pcall(function() return loadstring(src)() end)
-    if not ok2 or not res then
-        warn("[Doors] WindUI 加载失败: " .. tostring(res))
-        return
-    end
-    Library = res
-end
-
--- ===== 创建窗口 =====
-Window = Library:CreateWindow({
-    ["Folder"] = "Doors",
-    ["Title"] = "Doors",
-    ["Author"] = "作者：无解",
-    ["Icon"] = "rbxassetid://7734068321",
-    HideSearchBar = false,
-    User = {
-        Enabled = true,
-        Anonymous = false,
-        Callback = function()
-            local p = game.Players.LocalPlayer
-            print("用户名: " .. p.Name)
-            print("显示名: " .. p.DisplayName)
-            print("用户ID: " .. p.UserId)
-        end
-    }
-})
-
--- ===== 页签：视觉 & 主要 =====
-local Tab_Visual = Window:Tab({ ["Locked"] = false, ["Title"] = " 视觉" })
-local Tab_Main   = Window:Tab({ ["Locked"] = false, ["Title"] = " 主要" })
-
--- ===== 清理旧 GUI / 旧高亮 =====
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 for _, old in ipairs(PlayerGui:GetChildren()) do
     if old.Name == "DoorsESP_GUI" then old:Destroy() end
@@ -70,20 +24,12 @@ screenGui.IgnoreGuiInset = true
 screenGui.DisplayOrder   = 999
 screenGui.Parent         = PlayerGui
 
-local function cleanOldHighlights(container)
-    if not container then return end
-    for _, d in ipairs(container:GetDescendants()) do
-        if d:IsA("Highlight") and (d.Name == "ESP_HL" or d.Name == "DoorESP" or d.Name == "MonsterESP" or d.Name == "PlayerESP" or d.Name == "ItemESP") then
-            d:Destroy()
-        end
+for _, d in ipairs(Workspace:GetDescendants()) do
+    if d:IsA("Highlight") and d.Name == "ESP_HL" then
+        d:Destroy()
     end
 end
-cleanOldHighlights(Workspace)
-for _, d in ipairs(Workspace:GetChildren()) do
-    if d:IsA("Highlight") then d:Destroy() end
-end
 
--- ===== 右上角怪物提醒 UI =====
 local alertFrame = Instance.new("Frame")
 alertFrame.Name                   = "MonsterAlert"
 alertFrame.AnchorPoint            = Vector2.new(1, 0)
@@ -107,7 +53,6 @@ alertCorner.CornerRadius = UDim.new(0, 8)
 alertCorner.Parent       = alertFrame
 
 local alertTitle = Instance.new("TextLabel")
-alertTitle.Name                   = "Title"
 alertTitle.BackgroundTransparency = 1
 alertTitle.Size                   = UDim2.new(1, 0, 0, 26)
 alertTitle.Position               = UDim2.new(0, 0, 0, 4)
@@ -119,7 +64,6 @@ alertTitle.ZIndex                 = 21
 alertTitle.Parent                 = alertFrame
 
 local alertDesc = Instance.new("TextLabel")
-alertDesc.Name                   = "Desc"
 alertDesc.BackgroundTransparency = 1
 alertDesc.Size                   = UDim2.new(1, 0, 0, 18)
 alertDesc.Position               = UDim2.new(0, 0, 0, 28)
@@ -132,7 +76,7 @@ alertDesc.Parent                 = alertFrame
 
 local alertToken = 0
 local function showMonsterAlert(monsterName)
-    alertToken = alertToken + 1
+    alertToken += 1
     local myToken = alertToken
     alertTitle.Text = "怪物已生成：" .. tostring(monsterName)
     alertFrame.Visible = true
@@ -143,17 +87,19 @@ local function showMonsterAlert(monsterName)
     end)
 end
 
--- ===== 颜色 =====
 local COLOR_DOOR    = Color3.fromRGB(0, 220, 255)
 local COLOR_MONSTER = Color3.fromRGB(255, 40, 40)
 local COLOR_PLAYER  = Color3.fromRGB(0, 255, 255)
 local COLOR_ITEM    = Color3.fromRGB(0, 255, 80)
+local COLOR_COIN    = Color3.fromRGB(255, 215, 0)
+local COLOR_CLOSET  = Color3.fromRGB(180, 0, 255)
 
--- ===== 状态 =====
 local doorEnabled    = false
 local monsterEnabled = false
 local playerEnabled  = false
 local itemEnabled    = false
+local coinEnabled    = false
+local closetEnabled  = false
 local speedEnabled   = false
 local targetSpeed    = 16
 local instantEnabled = false
@@ -162,77 +108,63 @@ local doorTargets    = {}
 local monsterTargets = {}
 local playerTargets  = {}
 local itemTargets    = {}
+local coinTargets    = {}
+local closetTargets  = {}
 local alertedMonsters = {}
 local originalHoldDurations = setmetatable({}, { __mode = "k" })
+
+local esbGuard = false
 local hookedHumanoids = setmetatable({}, { __mode = "k" })
-
--- ===== 速度锁定 =====
-local function enforceSpeedOn(hum)
-    if not speedEnabled or not hum or not hum.Parent then return end
-    if hum.WalkSpeed ~= targetSpeed then
-        pcall(function() hum.WalkSpeed = targetSpeed end)
-    end
-end
-
-local function hookHumanoid(hum)
-    if not hum or hookedHumanoids[hum] then return end
-    hookedHumanoids[hum] = true
-    hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
-        if not speedEnabled then return end
-        if hum.WalkSpeed ~= targetSpeed then
-            task.defer(function()
-                if speedEnabled and hum and hum.Parent and hum.WalkSpeed ~= targetSpeed then
-                    pcall(function() hum.WalkSpeed = targetSpeed end)
-                end
-            end)
-        end
-    end)
-end
 
 local function getCurrentHumanoid()
     local char = LocalPlayer.Character
     return char and char:FindFirstChildOfClass("Humanoid")
 end
 
-local function applySpeedNow()
+local function applyESBSpeed(hum, spd)
+    if not hum or not hum.Parent or esbGuard then return end
+    if hum.WalkSpeed ~= spd then
+        esbGuard = true
+        pcall(function() hum.WalkSpeed = spd end)
+        esbGuard = false
+    end
+end
+
+local function hookHumanoidSpeed(hum)
+    if not hum or hookedHumanoids[hum] then return end
+    hookedHumanoids[hum] = true
+    hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+        if not speedEnabled or esbGuard then return end
+        if hum.WalkSpeed ~= targetSpeed then applyESBSpeed(hum, targetSpeed) end
+    end)
+end
+
+local function enforceESB()
+    if not speedEnabled then return end
     local hum = getCurrentHumanoid()
     if hum then
-        hookHumanoid(hum)
-        if speedEnabled then
-            enforceSpeedOn(hum)
-        else
-            pcall(function() hum.WalkSpeed = 16 end)
-        end
+        hookHumanoidSpeed(hum)
+        applyESBSpeed(hum, targetSpeed)
     end
 end
 
 LocalPlayer.CharacterAdded:Connect(function(char)
-    task.wait(0.15)
+    task.wait(0.2)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
-        hookHumanoid(hum)
-        applySpeedNow()
+        hookHumanoidSpeed(hum)
+        if speedEnabled then applyESBSpeed(hum, targetSpeed) end
     end
 end)
 
 if LocalPlayer.Character then
-    applySpeedNow()
+    local hum = getCurrentHumanoid()
+    if hum then hookHumanoidSpeed(hum) end
 end
 
--- 每帧双段强锁，覆盖 Doors 自身控制脚本的重置
-RunService.Stepped:Connect(function()
-    if not speedEnabled then return end
-    local hum = getCurrentHumanoid()
-    if hum then enforceSpeedOn(hum) end
-end)
+RunService.PreSimulation:Connect(enforceESB)
+RunService.Heartbeat:Connect(enforceESB)
 
-RunService.Heartbeat:Connect(function()
-    if not speedEnabled then return end
-    local hum = getCurrentHumanoid()
-    if hum then enforceSpeedOn(hum) end
-end)
-
--- ===== 高亮 =====
 local function makeHighlight(adornee, color, fillTrans)
     local h = Instance.new("Highlight")
     h.Name                = "ESP_HL"
@@ -250,7 +182,6 @@ local function removeHighlight(h)
     if h then pcall(function() h:Destroy() end) end
 end
 
--- ===== 纯文字标签 =====
 local function makeLabel(color)
     local lbl = Instance.new("TextLabel")
     lbl.Name                   = "ESP_Label"
@@ -273,7 +204,6 @@ local function destroyLabel(lbl)
     if lbl then pcall(function() lbl:Destroy() end) end
 end
 
--- ===== 门牌 / 真门定位 =====
 local function isFourDigitPlate(text)
     if not text then return nil end
     local s = text:gsub("%s+", "")
@@ -307,10 +237,8 @@ local function findNearestDoorPart(lbl, room)
     local function collect(container)
         if not container then return end
         for _, d in ipairs(container:GetDescendants()) do
-            if d:IsA("BasePart") and d.Name == "Door" then
-                if d.Size.Y >= 3 then
-                    table.insert(candidates, d)
-                end
+            if d:IsA("BasePart") and d.Name == "Door" and d.Size.Y >= 3 then
+                table.insert(candidates, d)
             end
         end
     end
@@ -416,7 +344,6 @@ local function scanDoors()
     end
 end
 
--- ===== 怪物名单与排除 =====
 local MONSTER_KEYWORDS = {
     "Rush", "Ambush", "Figure", "Seek", "Halt", "Jack", "Screech",
     "Hide", "Glitch", "Timothy", "Timmy", "Bobbie", "Dupe", "Eyes",
@@ -438,11 +365,9 @@ local EXCLUDE_EXACT = {
 }
 
 local function isMonsterName(name)
-    if not name then return false end
-    if EXCLUDE_EXACT[name] then return false end
+    if not name or EXCLUDE_EXACT[name] then return false end
     for _, kw in ipairs(MONSTER_KEYWORDS) do
-        if name == kw then return true end
-        if name:sub(1, #kw) == kw then return true end
+        if name == kw or name:sub(1, #kw) == kw then return true end
     end
     return false
 end
@@ -452,12 +377,7 @@ local function isMonsterObject(obj)
         if Players:GetPlayerFromCharacter(obj) then return false end
         return isMonsterName(obj.Name)
     elseif obj:IsA("BasePart") then
-        local name = obj.Name
-        if EXCLUDE_EXACT[name] then return false end
-        for _, kw in ipairs(MONSTER_KEYWORDS) do
-            if name == kw then return true end
-        end
-        return false
+        return isMonsterName(obj.Name)
     end
     return false
 end
@@ -482,13 +402,10 @@ local function cnMonsterName(name)
     return "怪物"
 end
 
--- ===== 物品透视：只认钥匙和拉杆，过滤打字机/键盘整排键帽 =====
 local function isItemInCharacter(obj)
     for _, plr in ipairs(Players:GetPlayers()) do
         local char = plr.Character
-        if char and obj:IsDescendantOf(char) then
-            return true
-        end
+        if char and obj:IsDescendantOf(char) then return true end
     end
     return false
 end
@@ -514,7 +431,7 @@ local function modelHasManyKeys(model)
     local count = 0
     for _, d in ipairs(model:GetDescendants()) do
         if d:IsA("BasePart") and string.lower(d.Name or ""):find("key", 1, true) then
-            count = count + 1
+            count += 1
             if count > 3 then return true end
         end
     end
@@ -523,8 +440,7 @@ end
 
 local function getItemKind(obj)
     if not obj or not obj.Parent then return nil end
-    if isItemInCharacter(obj) then return nil end
-    if isFurnitureAncestor(obj) then return nil end
+    if isItemInCharacter(obj) or isFurnitureAncestor(obj) then return nil end
 
     local lower = string.lower(obj.Name or "")
 
@@ -533,23 +449,53 @@ local function getItemKind(obj)
     end
 
     if lower:find("key", 1, true) then
-        if lower:find("holder", 1, true) or lower:find("hole", 1, true) then
-            return nil
-        end
-        if lower:match("^key_?%d+$") then
-            return nil
-        end
+        if lower:find("holder", 1, true) or lower:find("hole", 1, true) then return nil end
+        if lower:match("^key_?%d+$") then return nil end
         local model = obj:FindFirstAncestorOfClass("Model")
-        if model and modelHasManyKeys(model) then
-            return nil
-        end
+        if model and modelHasManyKeys(model) then return nil end
         return "钥匙"
     end
 
     return nil
 end
 
--- ===== 包围盒 =====
+local function isInsideDoorOrCloset(obj)
+    local cur = obj
+    while cur and cur ~= Workspace do
+        local n = string.lower(cur.Name or "")
+        if n == "door" or n == "doorframe"
+            or n:find("door", 1, true)
+            or n:find("closet", 1, true)
+            or n:find("wardrobe", 1, true)
+            or n:find("locker", 1, true)
+            or n:find("cabinet", 1, true) then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function isCoinName(name)
+    if not name then return false end
+    local lower = string.lower(name)
+    return lower:find("coin", 1, true) ~= nil
+        or lower:find("gold", 1, true) ~= nil
+        or lower:find("knob", 1, true) ~= nil
+        or lower:find("money", 1, true) ~= nil
+        or lower:find("cash", 1, true) ~= nil
+end
+
+local function isClosetName(name)
+    if not name then return false end
+    local lower = string.lower(name)
+    if lower == "door" or lower == "doorframe" then return false end
+    return lower:find("closet", 1, true) ~= nil
+        or lower:find("wardrobe", 1, true) ~= nil
+        or lower:find("locker", 1, true) ~= nil
+        or lower:find("cabinet", 1, true) ~= nil
+end
+
 local function getModelCFSize(model)
     if not model or not model.Parent then return nil end
     local core = model:FindFirstChild("HumanoidRootPart")
@@ -559,23 +505,17 @@ local function getModelCFSize(model)
         or model.PrimaryPart
     if core and core:IsA("BasePart") then
         local s = core.Size
-        if s.X <= 30 and s.Y <= 30 and s.Z <= 30 then
-            return core.CFrame, s
-        end
+        if s.X <= 30 and s.Y <= 30 and s.Z <= 30 then return core.CFrame, s end
     end
     local ok, cf, size = pcall(function() return model:GetBoundingBox() end)
     if ok and cf and size and size.Magnitude > 0.1 then
-        if size.X > 30 or size.Y > 30 or size.Z > 30 then
-            return nil
-        end
+        if size.X > 30 or size.Y > 30 or size.Z > 30 then return nil end
         return cf, size
     end
     for _, d in ipairs(model:GetDescendants()) do
         if d:IsA("BasePart") then
             local s = d.Size
-            if s.X <= 30 and s.Y <= 30 and s.Z <= 30 then
-                return d.CFrame, s
-            end
+            if s.X <= 30 and s.Y <= 30 and s.Z <= 30 then return d.CFrame, s end
         end
     end
     return nil
@@ -600,21 +540,28 @@ local function getItemCFSize(obj)
     return cf, size
 end
 
-local function scanMonsters()
+local function collectAllObjects()
+    local list = {}
+    for _, d in ipairs(Workspace:GetDescendants()) do
+        table.insert(list, d)
+    end
+    return list
+end
+
+local function scanMonsters(list)
     if _G.__DoorsESP_Gen ~= GEN then return end
     local myChar = LocalPlayer.Character
     local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     local myPos  = myRoot and myRoot.Position or nil
 
     local seen = {}
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+    for _, obj in ipairs(list) do
         local matched = false
         if obj:IsA("Model") then
             if isMonsterObject(obj) then matched = true end
         elseif obj:IsA("BasePart") then
             local parentModel = obj:FindFirstAncestorOfClass("Model")
-            if parentModel and isMonsterObject(parentModel) then
-            elseif isMonsterObject(obj) then
+            if not (parentModel and isMonsterObject(parentModel)) and isMonsterObject(obj) then
                 matched = true
             end
         end
@@ -661,10 +608,10 @@ local function scanMonsters()
     end
 end
 
-local function scanItems()
+local function scanItems(list)
     if _G.__DoorsESP_Gen ~= GEN then return end
     local seen = {}
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+    for _, obj in ipairs(list) do
         local kind = getItemKind(obj)
         if kind then
             if obj:IsA("Model") then
@@ -684,9 +631,7 @@ local function scanItems()
                 end
             elseif obj:IsA("BasePart") then
                 local parentModel = obj:FindFirstAncestorOfClass("Model")
-                if parentModel and getItemKind(parentModel) then
-                    -- 父模型已代表
-                else
+                if not (parentModel and getItemKind(parentModel)) then
                     local cf, size = getItemCFSize(obj)
                     if cf and size then
                         seen[obj] = true
@@ -715,7 +660,100 @@ local function scanItems()
     end
 end
 
--- ===== 玩家 =====
+local function scanCoins(list)
+    if _G.__DoorsESP_Gen ~= GEN then return end
+    local seen = {}
+    for _, obj in ipairs(list) do
+        if obj:IsA("Model") and isCoinName(obj.Name) then
+            if not isItemInCharacter(obj) and not isInsideDoorOrCloset(obj) then
+                local cf, size = getTargetCFSize(obj)
+                if cf and size then
+                    seen[obj] = true
+                    if not coinTargets[obj] then
+                        coinTargets[obj] = {
+                            obj  = obj,
+                            name = "金币",
+                            hl   = makeHighlight(obj, COLOR_COIN, 0.3),
+                            lbl  = makeLabel(COLOR_COIN),
+                        }
+                    end
+                end
+            end
+        elseif obj:IsA("BasePart") and isCoinName(obj.Name) then
+            local parentModel = obj:FindFirstAncestorOfClass("Model")
+            if not (parentModel and isCoinName(parentModel.Name))
+                and not isItemInCharacter(obj)
+                and not isInsideDoorOrCloset(obj) then
+                local cf, size = getTargetCFSize(obj)
+                if cf and size then
+                    seen[obj] = true
+                    if not coinTargets[obj] then
+                        coinTargets[obj] = {
+                            obj  = obj,
+                            name = "金币",
+                            hl   = makeHighlight(obj, COLOR_COIN, 0.3),
+                            lbl  = makeLabel(COLOR_COIN),
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    for obj, data in pairs(coinTargets) do
+        if not seen[obj] or not obj.Parent then
+            removeHighlight(data.hl)
+            destroyLabel(data.lbl)
+            coinTargets[obj] = nil
+        end
+    end
+end
+
+local function scanClosets(list)
+    if _G.__DoorsESP_Gen ~= GEN then return end
+    local seen = {}
+    for _, obj in ipairs(list) do
+        if obj:IsA("Model") and isClosetName(obj.Name) then
+            local cf, size = getTargetCFSize(obj)
+            if cf and size then
+                seen[obj] = true
+                if not closetTargets[obj] then
+                    closetTargets[obj] = {
+                        obj  = obj,
+                        name = "柜子",
+                        hl   = makeHighlight(obj, COLOR_CLOSET, 0.35),
+                        lbl  = makeLabel(COLOR_CLOSET),
+                    }
+                end
+            end
+        elseif obj:IsA("BasePart") and isClosetName(obj.Name) then
+            local parentModel = obj:FindFirstAncestorOfClass("Model")
+            if not (parentModel and isClosetName(parentModel.Name)) then
+                local cf, size = getTargetCFSize(obj)
+                if cf and size then
+                    seen[obj] = true
+                    if not closetTargets[obj] then
+                        closetTargets[obj] = {
+                            obj  = obj,
+                            name = "柜子",
+                            hl   = makeHighlight(obj, COLOR_CLOSET, 0.35),
+                            lbl  = makeLabel(COLOR_CLOSET),
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    for obj, data in pairs(closetTargets) do
+        if not seen[obj] or not obj.Parent then
+            removeHighlight(data.hl)
+            destroyLabel(data.lbl)
+            closetTargets[obj] = nil
+        end
+    end
+end
+
 local function scanPlayers()
     if _G.__DoorsESP_Gen ~= GEN then return end
     local seen = {}
@@ -745,7 +783,6 @@ local function scanPlayers()
     end
 end
 
--- ===== 更新文字 =====
 local function updateLabel(lbl, cf, size, text, myPos)
     local topWorld = cf.Position + Vector3.new(0, size.Y / 2 + 0.5, 0)
     local sp, onScreen = Camera:WorldToViewportPoint(topWorld)
@@ -759,91 +796,6 @@ local function updateLabel(lbl, cf, size, text, myPos)
         lbl.Visible = false
     end
 end
-
--- ===== 视觉页签开关 =====
-Tab_Visual:Toggle({
-    Title = "门透视",
-    Value = false,
-    Callback = function(state)
-        doorEnabled = state
-        if not state then
-            for _, data in pairs(doorTargets) do
-                removeHighlight(data.hl)
-                destroyLabel(data.lbl)
-            end
-            doorTargets = {}
-        end
-    end
-})
-
-Tab_Visual:Toggle({
-    Title = "物品透视",
-    Value = false,
-    Callback = function(state)
-        itemEnabled = state
-        if not state then
-            for _, data in pairs(itemTargets) do
-                removeHighlight(data.hl)
-                destroyLabel(data.lbl)
-            end
-            itemTargets = {}
-        end
-    end
-})
-
-Tab_Visual:Toggle({
-    Title = "怪物透视",
-    Value = false,
-    Callback = function(state)
-        monsterEnabled = state
-        if not state then
-            for _, data in pairs(monsterTargets) do
-                removeHighlight(data.hl)
-                destroyLabel(data.lbl)
-            end
-            monsterTargets = {}
-            alertedMonsters = {}
-        end
-    end
-})
-
-Tab_Visual:Toggle({
-    Title = "玩家透视",
-    Value = false,
-    Callback = function(state)
-        playerEnabled = state
-        if not state then
-            for _, data in pairs(playerTargets) do
-                removeHighlight(data.hl)
-                destroyLabel(data.lbl)
-            end
-            playerTargets = {}
-        end
-    end
-})
-
--- ===== 主要页签：速度调节 & 秒互动 =====
-Tab_Main:Input({
-    Title = "速度调节",
-    Placeholder = "输入行走速度（默认 16）",
-    Value = "16",
-    Callback = function(val)
-        local n = tonumber(val)
-        if n and n > 0 then
-            targetSpeed = n
-            applySpeedNow()
-        end
-    end
-})
-
-Tab_Main:Toggle({
-    Title = "开启速度调节",
-    Value = false,
-    Callback = function(state)
-        speedEnabled = state
-        applySpeedNow()
-    end
-})
 
 local function applyInstantInteract()
     if not instantEnabled then return end
@@ -871,9 +823,146 @@ local function restoreInstantInteract()
     table.clear(originalHoldDurations)
 end
 
-Tab_Main:Toggle({
-    Title = "秒互动",
-    Value = false,
+local Window = Library:CreateWindow({
+    Title = "Doors",
+    Footer = "作者：无解",
+    ToggleKeybind = Enum.KeyCode.RightControl,
+    Center = true,
+    AutoShow = true,
+})
+
+local Tabs = {
+    Visual = Window:AddTab("视觉"),
+    Main   = Window:AddTab("主要"),
+}
+
+local VisualGroup = Tabs.Visual:AddLeftGroupbox("透视")
+local MainGroup   = Tabs.Main:AddLeftGroupbox("功能")
+
+VisualGroup:AddToggle("DoorESP", {
+    Text = "门透视",
+    Default = false,
+    Callback = function(state)
+        doorEnabled = state
+        if not state then
+            for _, data in pairs(doorTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            doorTargets = {}
+        end
+    end
+})
+
+VisualGroup:AddToggle("ItemESP", {
+    Text = "物品透视",
+    Default = false,
+    Callback = function(state)
+        itemEnabled = state
+        if not state then
+            for _, data in pairs(itemTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            itemTargets = {}
+        end
+    end
+})
+
+VisualGroup:AddToggle("CoinESP", {
+    Text = "金币透视",
+    Default = false,
+    Callback = function(state)
+        coinEnabled = state
+        if not state then
+            for _, data in pairs(coinTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            coinTargets = {}
+        end
+    end
+})
+
+VisualGroup:AddToggle("ClosetESP", {
+    Text = "柜子透视",
+    Default = false,
+    Callback = function(state)
+        closetEnabled = state
+        if not state then
+            for _, data in pairs(closetTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            closetTargets = {}
+        end
+    end
+})
+
+VisualGroup:AddToggle("MonsterESP", {
+    Text = "怪物透视",
+    Default = false,
+    Callback = function(state)
+        monsterEnabled = state
+        if not state then
+            for _, data in pairs(monsterTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            monsterTargets = {}
+            alertedMonsters = {}
+        end
+    end
+})
+
+VisualGroup:AddToggle("PlayerESP", {
+    Text = "玩家透视",
+    Default = false,
+    Callback = function(state)
+        playerEnabled = state
+        if not state then
+            for _, data in pairs(playerTargets) do
+                removeHighlight(data.hl)
+                destroyLabel(data.lbl)
+            end
+            playerTargets = {}
+        end
+    end
+})
+
+MainGroup:AddSlider("SpeedSlider", {
+    Text = "速度调节",
+    Default = 16,
+    Min = 16,
+    Max = 100,
+    Rounding = 0,
+    Callback = function(value)
+        targetSpeed = value
+        if speedEnabled then enforceESB() end
+    end
+})
+
+MainGroup:AddToggle("SpeedToggle", {
+    Text = "开启速度调节",
+    Default = false,
+    Callback = function(state)
+        speedEnabled = state
+        if state then
+            enforceESB()
+        else
+            local hum = getCurrentHumanoid()
+            if hum then
+                esbGuard = true
+                pcall(function() hum.WalkSpeed = 16 end)
+                esbGuard = false
+            end
+        end
+    end
+})
+
+MainGroup:AddToggle("InstantInteract", {
+    Text = "秒互动",
+    Default = false,
     Callback = function(state)
         instantEnabled = state
         if state then
@@ -884,25 +973,23 @@ Tab_Main:Toggle({
     end
 })
 
--- ===== 扫描循环 =====
 task.spawn(function()
     while _G.__DoorsESP_Gen == GEN do
-        task.wait(0.25)
-        if doorEnabled then scanDoors() end
-        if playerEnabled then scanPlayers() end
+        task.wait(1)
+        local needScan = doorEnabled or playerEnabled or coinEnabled or closetEnabled or monsterEnabled or itemEnabled
+        if needScan then
+            local list = collectAllObjects()
+            if doorEnabled then scanDoors() end
+            if playerEnabled then scanPlayers() end
+            if coinEnabled then scanCoins(list) end
+            if closetEnabled then scanClosets(list) end
+            if monsterEnabled then scanMonsters(list) end
+            if itemEnabled then scanItems(list) end
+        end
         if instantEnabled then applyInstantInteract() end
     end
 end)
 
-task.spawn(function()
-    while _G.__DoorsESP_Gen == GEN do
-        task.wait(0.5)
-        if monsterEnabled then scanMonsters() end
-        if itemEnabled then scanItems() end
-    end
-end)
-
--- ===== 渲染循环 =====
 RunService.RenderStepped:Connect(function()
     if _G.__DoorsESP_Gen ~= GEN then return end
     local myChar = LocalPlayer.Character
@@ -925,6 +1012,28 @@ RunService.RenderStepped:Connect(function()
     if itemEnabled then
         for _, data in pairs(itemTargets) do
             local cf, size = getItemCFSize(data.obj)
+            if cf and size then
+                updateLabel(data.lbl, cf, size, data.name, myPos)
+            else
+                data.lbl.Visible = false
+            end
+        end
+    end
+
+    if coinEnabled then
+        for _, data in pairs(coinTargets) do
+            local cf, size = getTargetCFSize(data.obj)
+            if cf and size then
+                updateLabel(data.lbl, cf, size, data.name, myPos)
+            else
+                data.lbl.Visible = false
+            end
+        end
+    end
+
+    if closetEnabled then
+        for _, data in pairs(closetTargets) do
+            local cf, size = getTargetCFSize(data.obj)
             if cf and size then
                 updateLabel(data.lbl, cf, size, data.name, myPos)
             else
